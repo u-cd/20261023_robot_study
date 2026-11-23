@@ -15,9 +15,7 @@ __pycache__/
 # Experiment outputs and checkpoints
 /act_project/runs/
 /isaac_sim/runs/
-/isaac_sim/runs_isaac_lab/
 /isaac_sim/robot-experiments.tar.gz
-/isaac_sim/outputs/
 
 # Model weights and editor-generated CAD backups
 *.pt
