@@ -2,17 +2,35 @@
 .tools/
 .build/
 .venv/
+/act_project/.venv
 .venv-ai/
 __pycache__/
 *.pyc
 
 # Raw demonstrations, model downloads, historical photos and measurements
-/data/
-/models/
+/act_project/data/
+/act_project/models/
 /.local_history/
 
 # Experiment outputs and checkpoints
-/runs/
+/act_project/runs/
+/isaac_sim/runs/
+/isaac_sim/runs_isaac_lab/
+/isaac_sim/robot-experiments.tar.gz
+/isaac_sim/outputs/
+
+# Model weights and editor-generated CAD backups
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.FCBak
+*.FCStd1
+
+# Local environment configuration (keep examples shareable)
+.env
+.env.*
+!.env.example
 
 *.HEIC
 *.heic
@@ -21,4 +39,4 @@ __pycache__/
 *.AppImage
 
 # Optional upstream reference checkout
-/reference/
+/act_project/reference/

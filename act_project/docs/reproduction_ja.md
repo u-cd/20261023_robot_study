@@ -1,10 +1,12 @@
 # 2モデルの再現手順
 
+以下のパス・コマンドは`act_project/`を基準とします。リポジトリのルートから`cd act_project`して実行してください。
+
 更新日：2026-11-08。[実機結果](act_results_2026-11-07_ja.md)と[今後の計画](../experiment_plan_ja.md)は別ファイルにまとめています。
 
 ## 保存した成果物
 
-| パス（リポジトリルートから） | 内容 |
+| パス（act_projectから） | 内容 |
 | --- | --- |
 | `data/act_demonstrations_raw/` | 50実演の画像、samples.jsonl、commands.jsonl、episode.json |
 | `data/act_training/demonstrations_50_20hz/` | 実際に学習した50個のHDF5、変換・分割のmanifest |
