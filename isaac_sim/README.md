@@ -148,7 +148,7 @@ isaac lab をつかって強化学習でブロックをつかんでコイン上�
       --wood-texture adeept_ada031/rubberwood_basecolor.png \
       --resume /data/isaac-lab/image_ppo16_close12_1h_20261122/training.pt \
       --train-updates 10000 --max-seconds 3600 \
-      --episode-seconds 12 --control-mode legacy \
+      --episode-seconds 12 \
       --output "$ISAAC_RUN_DIR/training.json" \
       --livestream 1 \
       --kit_args="--/exts/omni.kit.livestream.app/primaryStream/publicEndpointAddress=$ISAAC_PUBLIC_IP --/exts/omni.kit.livestream.app/primaryStream/signalPort=49100 --/exts/omni.kit.livestream.app/primaryStream/streamPort=47998" \

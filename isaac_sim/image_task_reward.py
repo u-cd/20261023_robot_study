@@ -1,12 +1,32 @@
 """画像PPO用の状態付き配置判定。入力は報酬専用でactorへ渡さない。"""
 import torch
 import math
-from simulation_scene import jaw_tip_positions
+from simulation_scene import BLOCK_HALF_SIZE, jaw_tip_positions
 
 
 GRIP_OPEN_DEG = 25.0
 GRIP_FULL_CREDIT_DEG = -12.0
 GRIP_CLOSING_RANGE_DEG = GRIP_OPEN_DEG - GRIP_FULL_CREDIT_DEG
+
+
+def distance_to_block(robot, block):
+    """左右の爪先の中点からブロック中心までの距離を環境ごとに返す。"""
+    tips = jaw_tip_positions(robot)
+    return (tips.mean(1) - block.data.root_pos_w.torch).norm(dim=-1)
+
+
+def block_height(block, origins):
+    return block.data.root_pos_w.torch[:, 2] - origins[:, 2]
+
+
+def approach_and_lift_reward(
+    distance_before, distance_after, initial_distance, height_before, height_after
+):
+    approach = (distance_before - distance_after) / initial_distance
+    # 高さの差分を使い、上下の繰り返しで点数が積み上がるのを防ぐ。
+    old_height = (height_before - BLOCK_HALF_SIZE).clamp(0, .03)
+    new_height = (height_after - BLOCK_HALF_SIZE).clamp(0, .03)
+    return approach + (new_height - old_height) / .03
 
 
 def between_jaw_tips(robot,block,radius=.0075):
