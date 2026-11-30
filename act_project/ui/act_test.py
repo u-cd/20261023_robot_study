@@ -232,24 +232,8 @@ class ACTTrial:
         return target
 
     def move_batch(self,targets):
-        # One write avoids a separate serial round trip for every joint.
-        with self.arm.lock:
-            commands = [f'MOVE {i+1} {int(a)}' for i,a in enumerate(targets)]
-            self.arm.port.write(('\n'.join(commands)+'\n').encode('ascii'))
-            done=0;lines=[];deadline=time.monotonic()+1
-            self.arm.last_exchange=dict(command=commands,time_ns=time.time_ns(),lines=lines,raw_lines_hex=[],done_count=0)
-            while done < len(commands) and time.monotonic() < deadline:
-                line=self.arm.read_line()
-                if line is not None:
-                    self.arm.last_exchange['raw_lines_hex'].append(self.arm.last_line_hex)
-                if line=='DONE':
-                    done+=1;self.arm.last_exchange['done_count']=done
-                elif line:lines.append(line)
-            if done != len(commands) or any(s.startswith('ERROR:') for s in lines):
-                error=RuntimeError(f'MOVE指令の受理を確認できません（DONE {done}/{len(commands)}）: '+' / '.join(lines))
-                error.serial_exchange=dict(self.arm.last_exchange,
-                    partial_line_hex=getattr(self.arm,'_rx',b'').hex())
-                raise error
+        # 速度制限と目標までの補間は共通のPC側通信クラスで行う。
+        self.arm.move_batch(targets)
 
     def run(self,step_limit):
         self.message='モデルで動作中'

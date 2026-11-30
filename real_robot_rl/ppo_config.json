@@ -1,13 +1,13 @@
 {
-  "arm_url": "http://127.0.0.1:8765",
-  "camera_url": "http://127.0.0.1:8766/live.jpg",
+  "arm_url": "http://127.0.0.1:8767",
+  "camera_url": "http://127.0.0.1:8767/camera.jpg",
   "detector_weights": "runs/sponge_yolo26n_320_20261125_232157/weights/best.pt",
   "initial_angles": [
     48,
-    107,
-    38,
+    114,
+    39,
     80,
-    90
+    105
   ],
   "joint_limits": [
     [
@@ -56,5 +56,7 @@
   "elbow_margin_deg": 5,
   "episode_steps": 100,
   "settle_seconds": 2,
-  "image_size": 224
+  "image_size": 224,
+  "bc_checkpoint": "runs/bc_actor.pt",
+  "bc_evaluation_checkpoint": "runs/bc_first20_last.pt"
 }

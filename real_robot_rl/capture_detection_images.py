@@ -19,7 +19,7 @@ count = 0
 try:
     while time.monotonic() < deadline:
         started = time.monotonic()
-        with urlopen('http://127.0.0.1:8766/live.jpg', timeout=5) as response:
+        with urlopen('http://127.0.0.1:8767/camera.jpg', timeout=5) as response:
             data = response.read()
             if not response.headers.get('Content-Type', '').startswith('image/jpeg'):
                 raise RuntimeError('Camera endpoint did not return JPEG')

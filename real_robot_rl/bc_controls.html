@@ -1,0 +1,29 @@
+<section style="margin:20px;padding:16px;border:1px solid #aaa">
+<h2>実演の記録</h2>
+<p>初期姿勢から記録を開始し、スポンジをつかんで持ち上げてください。記録中の操作は1度刻みです。成功した実演を保存します。</p>
+<button id="bc-start">実演の記録を開始</button>
+<button id="bc-save">成功した実演を保存</button>
+<button id="bc-discard">実演を破棄</button>
+<p id="bc-status"></p>
+</section>
+<script>
+(()=>{
+ const state=document.getElementById('bc-status');
+ async function poll(){
+  try{const r=await fetch('/bc/status');if(!r.ok)throw Error(await r.text());const s=await r.json();
+   window.bcRecording=s.recording;
+   document.getElementById('bc-start').disabled=s.recording;
+   document.getElementById('bc-start').textContent=s.folder?'実演の記録を再開':'実演の記録を開始';
+   document.getElementById('bc-save').disabled=!s.folder;
+   document.getElementById('bc-discard').disabled=!s.folder;
+   state.textContent=(s.recording?'記録中':s.folder?'一時停止中：再接続・各関節の有効化後に記録を再開してください':'記録停止')+' ｜ '+s.samples+'ステップ'+(s.error?' ｜ '+s.error:'');
+  }catch(e){state.textContent=e.message}
+ }
+ async function send(action){
+  try{const r=await fetch('/bc',{method:'POST',headers:{'Content-Type':'application/json','X-Arm-Token':'__TOKEN__'},body:JSON.stringify({action})});if(!r.ok)throw Error(await r.text());await poll()}
+  catch(e){state.textContent=e.message}
+ }
+ for(const action of ['start','save','discard'])document.getElementById('bc-'+action).onclick=()=>send(action);
+ poll();setInterval(poll,2000);
+})();
+</script>

@@ -24,7 +24,7 @@ const token='__TOKEN__';const names=['台座','肩','肘','手首','グリッパ
 let pending=false;let errorUntil=0;
 document.querySelector('#joints').innerHTML=names.map((name,i)=>`<div class="joint"><b>${name}</b><div id="state${i}">未取得</div><input id="angle${i}" type="number" min="${i===4?50:0}" max="${i===4?150:180}" value="${initial[i]}"><button onclick="enable(${i})">有効化</button><br><button onclick="step(${i},'-')">−1°</button><button onclick="step(${i},'+')">＋1°</button></div>`).join('');
 function enable(i){act({action:'manual',command:{action:'start',joint:i+1,angle:Number(document.querySelector('#angle'+i).value)}})}
-function step(i,direction){act({action:'manual',command:{action:'fine_step',joint:i+1,direction}})}
+function step(i,direction){act({action:'manual',command:{action:'step',joint:i+1,direction}})}
 async function act(body){
  if(pending && body.action!=='stop')return;
  pending=true;

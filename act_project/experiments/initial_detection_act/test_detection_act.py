@@ -6,8 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import re
 import secrets
+import sys
 import threading
 import time
 
@@ -17,10 +17,9 @@ import numpy as np
 import torch
 from ultralytics import YOLO
 
-from arm_panel import ArmConnection
 from initial_detection_policy import ROOT, load_inference_bundle
-from fine_step import fine_step
-from return_to_initial import ReturnToInitial
+sys.path.insert(0, str(ROOT))
+from ui.arm import ArmConnection, ReturnToInitial
 
 INITIAL = np.array([70,113,43,80,90])
 
@@ -36,15 +35,6 @@ def bounded_targets(prediction, current, max_delta=2):
     limited = np.clip(rounded,limits_low,limits_high)
     return np.clip(limited,current-max_delta,current+max_delta).astype(int)
 
-
-def parse_status(lines):
-    result = []
-    for line in lines:
-        m = re.fullmatch(r'([1-5]) (ON|OFF) (?:last-)?commanded=(\d+) target=(\d+) speed=(\d+)',line)
-        if m:
-            result.append(dict(joint=int(m[1]),active=m[2]=='ON',angle=int(m[3]),target=int(m[4]),speed=int(m[5])))
-    if len(result) != 5: raise RuntimeError('基板の状態応答が不正です')
-    return result
 
 
 class Trial:
@@ -193,17 +183,7 @@ class Trial:
         return degrees.numpy(),np.array([s['angle'] for s in self.last_state])
 
     def move_batch(self,targets):
-        # One write avoids a separate serial round trip for every joint.
-        with self.arm.lock:
-            commands = [f'MOVE {i+1} {int(a)}' for i,a in enumerate(targets)]
-            self.arm.port.write(('\n'.join(commands)+'\n').encode('ascii'))
-            done=0;lines=[];deadline=time.monotonic()+1
-            while done < len(commands) and time.monotonic() < deadline:
-                line=self.arm.port.readline().decode('ascii',errors='replace').strip()
-                if line=='DONE': done+=1
-                elif line: lines.append(line)
-            if done != len(commands) or any(s.startswith('ERROR:') for s in lines):
-                raise RuntimeError('MOVE指令の受理を確認できません: '+' / '.join(lines))
+        self.arm.move_batch(targets)
 
     def after_step(self):
         pass
@@ -267,8 +247,8 @@ class Trial:
                 self.frozen=None;self.boxes=None; self.message='接続しました。実際の姿勢に合う角度で有効にしてください。'
             elif action=='manual':
                 command=data['command']
-                if command.get('action') not in ['start','fine_step','status','speed']: raise ValueError('不正な手動操作')
-                result=fine_step(self.arm.action,command) if command['action']=='fine_step' else self.arm.action(command)
+                if command.get('action') not in ['start','step','status','speed']: raise ValueError('不正な手動操作')
+                result=self.arm.action(command)
                 self.last_state=result['joints'];self.message=result.get('message','')
             elif action=='detect': self.detect()
             elif action=='next_trial': self.next_trial()

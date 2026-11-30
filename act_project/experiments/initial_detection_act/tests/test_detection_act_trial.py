@@ -39,18 +39,13 @@ class TrialTest(unittest.TestCase):
         for invalid in ([1,2],[1,2,3,float('nan'),5],[1,2,3,float('inf'),5]):
             with self.assertRaises(ValueError):bounded_targets(invalid,current)
 
-    def test_all_batched_acknowledgements_required(self):
-        class Port:
-            def __init__(self,replies):self.replies=iter(replies);self.written=None
-            def write(self,data):self.written=data
-            def readline(self):return next(self.replies)
+    def test_motion_uses_shared_connection(self):
+        from unittest.mock import Mock
         trial=Trial.__new__(Trial)
-        trial.arm=type('Arm',(),dict(lock=threading.RLock()))()
-        trial.arm.port=Port([b'MOVE accepted: target set\n',b'DONE\n']*5)
-        trial.move_batch([70,113,43,80,90])
-        self.assertEqual(trial.arm.port.written,b'MOVE 1 70\nMOVE 2 113\nMOVE 3 43\nMOVE 4 80\nMOVE 5 90\n')
-        trial.arm.port=Port([b'ERROR: inactive\n',b'DONE\n']*5)
-        with self.assertRaises(RuntimeError):trial.move_batch([70,113,43,80,90])
+        trial.arm=Mock()
+        target=[70,113,43,80,90]
+        trial.move_batch(target)
+        trial.arm.move_batch.assert_called_once_with(target)
 
 
 if __name__=='__main__':unittest.main()

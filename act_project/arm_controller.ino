@@ -1,181 +1,75 @@
-// 5関節アーム共通のシリアル制御ファームウェア。
-// 手動操作・実演収集・学習済みモデルからの制御で共用する。
-// 経路計画・モデル推論はPC側で行い、この基板は関節への指令を処理する。
-// 角度は指令値であり、実測値ではありません。
-// 関節1〜4は0〜180度、5は実機報告に基づく暫定50〜150度。
-// 数値制限内でも干渉・電源不足・過負荷を検出できません。
-// START直後の移動は現在角度不明のため速度制限できません。
-#include <Servo.h>
-#include <stdlib.h>
-#include <string.h>
+// PythonからUSBシリアルで送るコマンド（57600bps、末尾に改行\n）。
+// START 2 114 : 肩を有効化し、114度を指示する（無効な関節にのみ使用）。
+// ANGLE 2 115 : 有効な肩へ115度を直接指示する。
+// OFF 2       : 肩の制御信号を解除する。電源自体は切らない。
+// STATUS      : 全5関節の有効状態と最後の指令角度を返す（実測値ではない）。
+// 関節番号：1=台座、2=肩、3=肘、4=手首、5=グリッパー。
+// 角度範囲：関節1〜4は0〜180度、グリッパーは50〜150度。
+// 各コマンドの応答末尾はDONE。STOP・STEP・MOVE・JOG・SPEEDはPython側で処理する。
 
-const byte JOINTS = 5;
-const byte PINS[JOINTS] = {9, 6, 5, 3, 11};
-const int MIN_ANGLES[JOINTS] = {0, 0, 0, 0, 50};
-const int MAX_ANGLES[JOINTS] = {180, 180, 180, 180, 150};
-int speedDps[JOINTS] = {25, 25, 25, 25, 25};  // 指令速度。実際の速度ではない。
-Servo motors[JOINTS];
-bool active[JOINTS] = {false, false, false, false, false};
-int commanded[JOINTS] = {90, 90, 90, 90, 90};
-int target[JOINTS] = {90, 90, 90, 90, 90};
-unsigned long lastStep[JOINTS] = {0, 0, 0, 0, 0};
-char line[48];
+#include <Servo.h>
+#include <stdio.h>   // sscanf：受信した文字列から命令・番号・角度を取り出す。
+#include <string.h>  // strcmp：命令の文字列を比較する。
+
+const byte PINS[5] = {9, 6, 5, 3, 11};  // 台座・肩・肘・手首・グリッパー
+Servo motors[5];
+int angles[5] = {90, 90, 90, 90, 90};  // 最後に受信した角度。ただし受信前は仮の90度。
+char line[12];  // 最長の命令11文字＋終端の'\0'。
 byte length = 0;
 bool overflow = false;
-int jogJoint = -1;
-int jogDirection = 0;
-unsigned long lastJog = 0;
-const unsigned long JOG_TIMEOUT_MS = 250;
 
-void help() {
-  Serial.println(F("START joint angle | MOVE joint angle | STOP | OFF joint | STATUS"));
-  Serial.println(F("joint: 1=base 2=shoulder 3=elbow 4=wrist 5=gripper"));
-  Serial.println(F("Limits: joints 1..4=0..180 (not calibrated); gripper=50..150 (provisional)"));
-  Serial.println(F("START may jump. Support arm before OFF. Check cable clearance."));
-  Serial.println(F("STEP joint +|- : one degree; JOG joint +|- : hold (refresh within 250ms)"));
-  Serial.println(F("SPEED joint degrees_per_second : 5..100; default 25; START is not limited"));
-}
-
-bool parseNumber(const char *text, long minimum, long maximum, int &value) {
-  if (!text || !*text) return false;
-  // 数字のみ受け付け、巨大な数値や負数は変換前に拒否する。
-  if (strlen(text) > 3) return false;
-  for (const char *p = text; *p; ++p) {
-    if (*p < '0' || *p > '9') return false;
-  }
-  long number = strtol(text, NULL, 10);
-  if (number < minimum || number > maximum) return false;
-  value = (int)number;
-  return true;
-}
-
-void stopMotion() {
-  jogJoint = -1;
-  for (byte i = 0; i < JOINTS; ++i) target[i] = commanded[i];
-  Serial.println(F("STOP: targets cleared; active joints still holding (not power OFF)"));
-}
-
+// 改行まで受信したら呼ぶ。角度の計算・補間・速度調整はPython側で行う。
 void processCommand() {
-  line[length] = '\0';
-  if (overflow) {
-    Serial.println(F("ERROR: line too long"));
-    return;
-  }
-  char *command = strtok(line, " \t");
-  if (!command) return;
-  char *jointText = strtok(NULL, " \t");
-  char *angleText = strtok(NULL, " \t");
-  char *extra = strtok(NULL, " \t");
-  if (strcmp(command, "HELP") == 0 && !jointText) {
-    help();
-  } else if (strcmp(command, "STOP") == 0 && !jointText) {
-    stopMotion();
-  } else if (strcmp(command, "STATUS") == 0 && !jointText) {
-    for (byte i = 0; i < JOINTS; ++i) {
+  char command[8], extra;
+  int joint = 0, angle = 0;
+  int count = sscanf(line, "%7s %1d %3d %c", command, &joint, &angle, &extra);
+
+  // STATUS
+  if (count == 1 && strcmp(command, "STATUS") == 0) {
+    for (byte i = 0; i < 5; ++i) {
       Serial.print(i + 1);
-      Serial.print(active[i] ? " ON commanded=" : " OFF last-commanded=");
-      Serial.print(commanded[i]);
-      Serial.print(F(" target="));
-      Serial.print(target[i]);
-      Serial.print(F(" speed="));
-      Serial.println(speedDps[i]);
-      Serial.print(F("  limits="));
-      Serial.print(MIN_ANGLES[i]);
-      Serial.print(F(".."));
-      Serial.println(MAX_ANGLES[i]);
+      Serial.print(motors[i].attached() ? " ON commanded=" : " OFF last-commanded=");
+      Serial.println(angles[i]);
     }
-    Serial.println(F("Command values only; OFF joint physical angle is unknown."));
-  } else {
-    int joint, angle;
-    if (!parseNumber(jointText, 1, JOINTS, joint)) {
-      Serial.println(F("ERROR: joint must be 1..5"));
+
+  // OFF
+  } else if (count == 2 && joint >= 1 && joint <= 5 && strcmp(command, "OFF") == 0) {
+    motors[joint - 1].detach();  // 制御信号を解除。電源自体は切らない。
+
+  // START or ANGLE
+  } else if (count == 3 && joint >= 1 && joint <= 5 &&
+             angle >= (joint == 5 ? 50 : 0) && angle <= (joint == 5 ? 150 : 180) &&
+             (strcmp(command, "START") == 0 || strcmp(command, "ANGLE") == 0)) {
+    byte i = joint - 1;
+    bool start = strcmp(command, "START") == 0;
+    if (start == motors[i].attached()) {
+      Serial.println(F("ERROR: START requires OFF; ANGLE requires ON"));
       return;
     }
-    byte i = joint - 1;
-    if (strcmp(command, "SPEED") == 0 && !extra && parseNumber(angleText, 5, 100, angle)) {
-      // 速度変更では移動しない。対象関節の保留目標も解除する。
-      if (jogJoint == i) jogJoint = -1;
-      target[i] = commanded[i];
-      speedDps[i] = angle;
-      lastStep[i] = millis();
-      Serial.println(F("SPEED accepted; motion target cleared for this joint"));
-    } else if ((strcmp(command, "STEP") == 0 || strcmp(command, "JOG") == 0) &&
-        angleText && !extra &&
-        (strcmp(angleText, "+") == 0 || strcmp(angleText, "-") == 0)) {
-      if (!active[i]) {
-        Serial.println(F("ERROR: use START for this joint first"));
-        return;
-      }
-      // 過去のMOVE目標を消し、現在の指令値からのみ操作する。
-      for (byte j = 0; j < JOINTS; ++j) target[j] = commanded[j];
-      jogJoint = -1;
-      int direction = angleText[0] == '+' ? 1 : -1;
-      if (strcmp(command, "STEP") == 0) {
-        int next = commanded[i] + direction;
-        if (next >= MIN_ANGLES[i] && next <= MAX_ANGLES[i] &&
-            millis() - lastStep[i] >= (1000UL / speedDps[i])) {
-          commanded[i] = target[i] = next;
-          motors[i].write(next);
-          lastStep[i] = millis();
-        }
-      } else {
-        jogJoint = i;
-        jogDirection = direction;
-        lastJog = millis();
-      }
-      Serial.println(F("Manual command accepted"));
-    } else if (strcmp(command, "OFF") == 0 && !angleText) {
-      if (jogJoint == i) jogJoint = -1;
-      motors[i].detach();
-      active[i] = false;
-      target[i] = commanded[i];
-      Serial.println(F("Signal OFF; servo power remains connected. Support gravity-loaded joints."));
-    } else if ((strcmp(command, "START") == 0 || strcmp(command, "MOVE") == 0) &&
-               !extra && parseNumber(angleText, 0, 180, angle)) {
-      if (angle < MIN_ANGLES[i] || angle > MAX_ANGLES[i]) {
-        Serial.println(F("ERROR: outside joint limits; use STATUS"));
-        return;
-      }
-      jogJoint = -1;
-      if (strcmp(command, "START") == 0) {
-        if (active[i]) {
-          Serial.println(F("ERROR: already active; use MOVE"));
-          return;
-        }
-        commanded[i] = target[i] = angle;
-        motors[i].write(angle);
-        motors[i].attach(PINS[i]);
-        lastStep[i] = millis();
-        active[i] = true;
-        Serial.println(F("START accepted (initial movement is not speed-limited)"));
-      } else {
-        if (!active[i]) {
-          Serial.println(F("ERROR: use START for this joint first"));
-          return;
-        }
-        target[i] = angle;
-        Serial.println(F("MOVE accepted: target set"));
-      }
-    } else {
-      Serial.println(F("ERROR: invalid command or angle outside 0..180. Use HELP."));
-    }
+    // 受信した角度をそのままサーボへ渡す。STARTだけ制御ピンも有効化する。
+    motors[i].write(angle);
+    if (start) motors[i].attach(PINS[i]);
+    angles[i] = angle;
+  } else {
+    Serial.println(F("ERROR: invalid command or angle"));
   }
 }
 
+// 起動時はサーボを有効化せず、PCとの通信だけを開始する。
 void setup() {
   Serial.begin(57600);
-  Serial.println(F("ARM_CONTROLLER_V3"));
-  Serial.println(F("READY: all servo signals OFF"));
-  help();
+  Serial.println(F("ARM_CONTROLLER"));
 }
 
+// 1文字ずつため、改行が届いたら処理する。DONEはPCへの応答終了通知。
 void loop() {
-  // 一度に処理する文字数を制限して、動作更新が止まらないようにする。
-  for (byte count = 0; count < 64 && Serial.available() > 0; ++count) {
+  while (Serial.available() > 0) {
     char c = Serial.read();
     if (c == '\r' || c == '\n') {
       if (length || overflow) {
-        processCommand();
+        line[length] = '\0';
+        if (overflow) Serial.println(F("ERROR: line too long"));
+        else processCommand();
         Serial.println(F("DONE"));
       }
       length = 0;
@@ -184,28 +78,6 @@ void loop() {
       line[length++] = c;
     } else {
       overflow = true;
-    }
-  }
-  unsigned long now = millis();
-  if (jogJoint >= 0 && now - lastJog >= JOG_TIMEOUT_MS) {
-    target[jogJoint] = commanded[jogJoint];
-    jogJoint = -1;
-  }
-  for (byte i = 0; i < JOINTS; ++i) {
-    if (now - lastStep[i] >= (1000UL / speedDps[i])) {
-      if (jogJoint == i) {
-        int next = commanded[i] + jogDirection;
-        if (next >= MIN_ANGLES[i] && next <= MAX_ANGLES[i]) {
-          target[i] = next;
-        }
-      }
-      if (active[i] && commanded[i] != target[i]) {
-        commanded[i] += (target[i] > commanded[i]) ? 1 : -1;
-        motors[i].write(commanded[i]);
-        // STEPの待ち時間も実際に指令を変更した時刻から数える。
-        // 停止中まで更新すると、受信したSTEPがほぼ常に無視される。
-        lastStep[i] = now;
-      }
     }
   }
 }

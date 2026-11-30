@@ -10,7 +10,8 @@
     "Single physical robot requires num_envs=1; main loop and Agent remain unchanged",
     "UI launch uses official CLI and ROBOT_PPO_OUTPUT for local progress and checkpoint output",
     "Gymnasium 1.x SAME_STEP autoreset and final_info dictionary compatibility",
-    "try/finally around main training block to stop physical arm and save on exit"
+    "try/finally around main training block to stop physical arm and save on exit",
+    "Optional BC Actor initialization; reuse and freeze demonstration observation normalization"
   ],
   "sha256": "326dd8678bf9cc51abec833eb551ef2409a3804d604b689e1f0a084eca41f655"
 }

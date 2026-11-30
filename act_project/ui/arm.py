@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import serial
 
-# Same protocol, renamed firmware. Accept existing boards without forcing a reflash.
-FIRMWARE_IDS = (b"ARM_CONTROLLER_V3", b"ARM_TEST_V3")
+# 接続時に基板の起動を確認するための文字列。バージョン番号は付けない。
+FIRMWARE_ID = "ARM_CONTROLLER"
 SERIAL_BAUDRATE = 57600  # Must match Serial.begin() in arm_controller.ino.
 
 
@@ -25,6 +25,16 @@ class ArmConnection:
         self.last_exchange = None
         self.status_issues = []
         self.status_retries = 0
+        # 目標角度・速度・長押しの管理はPC側で行う。実測角度ではない。
+        self.targets = [None] * 5
+        self.commanded = [90] * 5
+        self.speeds = [25] * 5
+        self.last_steps = [0.0] * 5
+        self.jog_joint = None
+        self.jog_direction = 0
+        self.last_jog = 0.0
+        self.motion_thread = None
+        self.motion_error = None
 
     def read_line(self):
         # pyserial.readline() can return a partial line on its short timeout.
@@ -41,7 +51,135 @@ class ArmConnection:
 
     def command(self, text):
         with self.lock:
+            parts = text.split()
+            if parts == ['STOP']:
+                self._cancel_motion()
+                return []  # 停止はPC内で完了する。基板には送らない。
+            elif parts and parts[0] in ('STEP', 'JOG', 'SPEED', 'MOVE'):
+                return self._motion_command(parts)
             return self._command(text)
+
+    def _cancel_motion(self):
+        self.jog_joint = None
+        self.targets = self.commanded.copy()
+
+    def _motion_command(self, parts):
+        if len(parts) != 3 or not parts[1].isdigit() or not 1 <= int(parts[1]) <= 5:
+            raise ValueError('関節番号と引数が不正です。')
+        command, _, value = parts
+        index = int(parts[1]) - 1
+        if command == 'SPEED':
+            if not value.isdigit() or not 5 <= int(value) <= 100:
+                raise ValueError('指令速度は5〜100度/秒です。')
+            if self.port is None:
+                raise RuntimeError('基板に接続してください。')
+            self.targets[index] = self.commanded[index]
+            if self.jog_joint == index:
+                self.jog_joint = None
+            self.speeds[index] = int(value)
+            return ['PC: speed updated']
+        state = self.status()
+        if not state[index]['active']:
+            raise ValueError('先に関節を有効にしてください。')
+        if command == 'MOVE':
+            if not value.isdigit():
+                raise ValueError('角度が不正です。')
+            self._validate_angle(index, int(value))
+            self.jog_joint = None
+            self.targets[index] = int(value)
+            self._start_motion()
+        else:
+            if value not in ('+', '-'):
+                raise ValueError('方向を指定してください。')
+            self._cancel_motion()
+            direction = 1 if value == '+' else -1
+            if command == 'JOG':
+                self.jog_joint, self.jog_direction = index, direction
+                self.last_jog = time.monotonic()
+                self._start_motion()
+            else:
+                angle = self.commanded[index] + direction
+                low, high = (50, 150) if index == 4 else (0, 180)
+                if low <= angle <= high:
+                    # 速度間隔を待ってから1度分の角度指令を送る。
+                    time.sleep(max(0, self.last_steps[index]+1/self.speeds[index]-time.monotonic()))
+                    self._write_angle(index, angle)
+        return ['PC: motion accepted']
+
+    @staticmethod
+    def _validate_angle(index, angle):
+        low, high = (50, 150) if index == 4 else (0, 180)
+        if type(angle) is not int or not low <= angle <= high:
+            raise ValueError(f'角度は{low}〜{high}度です。')
+
+    def _write_angle(self, index, angle):
+        self._command(f'ANGLE {index+1} {angle}')
+        self.commanded[index] = angle
+        self.last_steps[index] = time.monotonic()
+
+    def move_batch(self, angles):
+        """ACTの5関節目標をPC側の補間処理へまとめて渡す。"""
+        with self.lock:
+            if len(angles) != 5:
+                raise ValueError('5関節分の目標角度が必要です。')
+            values = []
+            for index, angle in enumerate(angles):
+                value = int(angle)
+                if value != angle:
+                    raise ValueError('角度は整数で指定してください。')
+                self._validate_angle(index, value)
+                values.append(value)
+            if not all(j['active'] for j in self.status()):
+                raise ValueError('全関節を有効にしてください。')
+            self.jog_joint = None
+            self.targets = values
+            self._start_motion()
+
+    def _start_motion(self):
+        if self.motion_thread is None:
+            self.motion_thread = threading.Thread(target=self._run_motion, daemon=True)
+            self.motion_thread.start()
+
+    def _run_motion(self):
+        try:
+            while True:
+                with self.lock:
+                    if self.port is None:
+                        return
+                    now = time.monotonic()
+                    # ブラウザから250ms更新がなければ、長押しの連続移動を停止する。
+                    if self.jog_joint is not None and now-self.last_jog >= .25:
+                        self.targets[self.jog_joint] = self.commanded[self.jog_joint]
+                        self.jog_joint = None
+                    moving = False
+                    for index in range(5):
+                        if self.jog_joint == index:
+                            low, high = (50, 150) if index == 4 else (0, 180)
+                            self.targets[index] = max(low, min(high, self.commanded[index]+self.jog_direction))
+                        target = self.targets[index]
+                        if target is not None and target != self.commanded[index]:
+                            moving = True
+                            if time.monotonic()-self.last_steps[index] >= 1/self.speeds[index]:
+                                direction = 1 if target > self.commanded[index] else -1
+                                self._write_angle(index, self.commanded[index]+direction)
+                    if not moving and self.jog_joint is None:
+                        return
+                time.sleep(.005)
+        except Exception as error:
+            # 応答を確認できない角度は再送しない。以後の指令も停止する。
+            with self.lock:
+                self.motion_error = str(error)
+                self._cancel_motion()
+                if self.port is not None:
+                    self.port.close()
+                    self.port = None
+        finally:
+            with self.lock:
+                self.motion_thread = None
+                # 終了直前に新しい目標が入った場合も取りこぼさない。
+                if self.port is not None and (self.jog_joint is not None or any(
+                        t is not None and t != a for t, a in zip(self.targets, self.commanded))):
+                    self._start_motion()
 
     def _command(self, text):
         if self.port is None:
@@ -71,17 +209,23 @@ class ArmConnection:
                 lines = self.command("STATUS")
                 malformed = any("\ufffd" in line for line in lines)
                 for line in lines:
-                    match = re.fullmatch(r"([1-5]) (ON|OFF) (?:last-)?commanded=(\d+) target=(\d+) speed=(\d+)", line)
+                    match = re.fullmatch(r"([1-5]) (ON|OFF) (?:last-)?commanded=(\d+)", line)
                     if match:
                         result.append({"joint": int(match[1]), "active": match[2] == "ON",
-                                       "angle": int(match[3]), "target": int(match[4]),
-                                       "speed": int(match[5])})
+                                       "angle": int(match[3]), "target": int(match[3]),
+                                       "speed": self.speeds[int(match[1])-1]})
                 valid = (not malformed and len(result)==5
                          and {s['joint'] for s in result}==set(range(1,6))
                          and all(0<=s['angle']<=180 and 0<=s['target']<=180
                                  and 5<=s['speed']<=100 for s in result))
                 if valid:
-                    return sorted(result,key=lambda s:s['joint'])
+                    result = sorted(result, key=lambda s:s['joint'])
+                    for index, joint in enumerate(result):
+                        self.commanded[index] = joint['angle']
+                        if not joint['active'] or self.targets[index] is None:
+                            self.targets[index] = joint['angle']
+                        joint['target'] = self.targets[index]
+                    return result
                 self.status_issues.append(dict(event='malformed_status',attempt=attempt+1,
                     will_retry=attempt==0,exchange=self.last_exchange))
                 self.status_issues=self.status_issues[-50:]
@@ -108,14 +252,18 @@ class ArmConnection:
                     self.port = serial.Serial(port, SERIAL_BAUDRATE, timeout=0.03,
                                               write_timeout=0.3, exclusive=True)
                     self._rx = b""
+                    self.targets = [None] * 5
+                    self.speeds = [25] * 5
+                    self.jog_joint = None
+                    self.motion_error = None
                     deadline = time.monotonic() + 8
                     while time.monotonic() < deadline:
-                        if self.read_line() in [value.decode("ascii") for value in FIRMWARE_IDS]:
+                        if self.read_line() == FIRMWARE_ID:
                             break
                     else:
                         raise RuntimeError("対応するarm_controllerを確認できません。書き込み後、再接続してください。")
-                    # 起動時のHELP出力をDONEまで読み切る。
-                    message = self.command("STOP")
+                    # この後のstatus()でSTATUSを送り、接続と関節の状態を確認する。
+                    message = []
                 elif action == "disconnect":
                     self.close()
                     return {"connected": False, "joints": [], "message": "切断しました。保持は解除していません。"}
@@ -143,6 +291,9 @@ class ArmConnection:
                         if direction not in ("+", "-"):
                             raise ValueError("方向を指定してください。")
                         command = f"{action.upper()} {joint} {direction}"
+                    if action in ('start', 'off'):
+                        self._cancel_motion()
+                        self.targets[joint-1] = angle if action == 'start' else self.commanded[joint-1]
                     message = self.command(command)
                 else:
                     raise ValueError("未知の操作です。")
@@ -154,6 +305,7 @@ class ArmConnection:
                 # 入力エラーで保持状態や接続を変更しない。
                 raise
             except Exception:
+                self._cancel_motion()
                 if self.port is not None:
                     self.port.close()
                     self.port = None

@@ -1,5 +1,6 @@
 """Gymnasium adapter for the existing manual arm HTTP server."""
 import json
+import os
 import re
 import time
 from urllib.request import Request, urlopen
@@ -13,6 +14,11 @@ from ultralytics import YOLO
 class RobotEnv(gym.Env):
     def __init__(self, config, directory):
         super().__init__()
+        config = dict(config)
+        # UIから起動した場合は、アームと生画像を同じ統合サーバーから取得する。
+        if os.environ.get('ROBOT_UI_URL'):
+            config['arm_url'] = os.environ['ROBOT_UI_URL']
+            config['camera_url'] = config['arm_url'] + '/camera.jpg'
         self.config = config
         if config['initial_angles'] is None or any(value is None for value in config['initial_angles']):
             raise ValueError('Confirm and set initial_angles before running the robot.')
@@ -32,6 +38,7 @@ class RobotEnv(gym.Env):
         self.token = re.search(r"'X-Arm-Token':'([^']+)'", page)[1]
         self.steps = 0
         self.contact_since = None
+
 
     def allowed(self, angles, *, resetting=False):
         shoulder = angles[1]

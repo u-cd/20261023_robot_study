@@ -13,7 +13,7 @@ class Port:
 
 
 def status_lines():
-    return [f'{i} ON commanded=90 target=90 speed=25\r\n'.encode() for i in range(1,6)]
+    return [f'{i} ON commanded=90\r\n'.encode() for i in range(1,6)]
 
 
 class SerialTests(unittest.TestCase):
@@ -40,26 +40,19 @@ class SerialTests(unittest.TestCase):
         arm=self.connection((status_lines()[:4]+status_lines()[:1]+[b'DONE\n'])*2)
         with self.assertRaises(RuntimeError):arm.status()
 
-    def test_batch_move_counts_complete_fragmented_acknowledgements(self):
-        arm=self.connection([part for _ in range(5) for part in
-                             [b'MOVE accepted: target set\n',b'DO',b'',b'NE\n']])
-        trial=ACTTrial.__new__(ACTTrial);trial.arm=arm
-        trial.move_batch([70,113,43,80,90])
-        self.assertEqual(len(arm.port.writes),1)
-        self.assertTrue(arm.port.writes[0].endswith(b'MOVE 5 90\n'))
+    def test_absolute_angle_counts_fragmented_acknowledgement(self):
+        arm=self.connection([b'ANGLE accepted\n', b'DO', b'', b'NE\n'])
+        self.assertEqual(arm.command('ANGLE 5 90'), ['ANGLE accepted'])
+        self.assertEqual(arm.port.writes, [b'ANGLE 5 90\n'])
 
-    def test_firmware_error_in_batch_is_never_accepted(self):
-        arm=self.connection([b'ERROR: inactive\n',b'DONE\n']*5)
-        trial=ACTTrial.__new__(ACTTrial);trial.arm=arm
-        with self.assertRaises(RuntimeError) as caught:trial.move_batch([70,113,43,80,90])
-        exchange=caught.exception.serial_exchange
-        self.assertEqual(exchange['done_count'],5)
-        self.assertEqual(len(exchange['raw_lines_hex']),10)
-        arm.last_exchange={'command':'STOP'}
-        self.assertEqual(len(exchange['command']),5)
+    def test_firmware_error_is_never_accepted(self):
+        arm=self.connection([b'ERROR: inactive\n', b'DONE\n'])
+        with self.assertRaises(ValueError):
+            arm.command('ANGLE 5 90')
+        self.assertIn('ERROR: inactive', arm.last_exchange['lines'])
 
     def test_corrupted_status_is_preserved_then_retried_once_without_motion(self):
-        damaged=status_lines();damaged[0]=b'1 ON \xffcommanded=90 target=90 speed=25\n'
+        damaged=status_lines();damaged[0]=b'1 ON \xffcommanded=90\n'
         arm=self.connection(damaged+[b'DONE\n']+status_lines()+[b'DONE\n'])
         self.assertEqual(len(arm.status()),5)
         self.assertEqual(arm.port.writes,[b'STATUS\n',b'STATUS\n'])

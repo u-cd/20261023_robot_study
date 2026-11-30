@@ -13,6 +13,7 @@ import torch
 ROOT = Path(__file__).resolve().parent
 lock = threading.Lock()
 process = None
+ui_url = "http://127.0.0.1:8767"
 output = None
 detached_pid = None
 state_file = ROOT / 'runs/active_training.json'
@@ -27,8 +28,13 @@ def is_running():
         return process.poll() is None
     if detached_pid is not None:
         try:
-            return Path(f'/proc/{detached_pid}/stat').read_text().split()[2] != 'Z'
-        except FileNotFoundError:
+            directory = Path(f'/proc/{detached_pid}')
+            arguments = (directory / 'cmdline').read_bytes().split(b'\0')
+            return (any(str(ROOT / name).encode() in arguments
+                        for name in ['ppo_continuous_action.py', 'train_bc.py', 'evaluate_bc.py'])
+                    and (directory / 'cwd').resolve() == ROOT
+                    and (directory / 'stat').read_text().split()[2] != 'Z')
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
             pass
     return False
 
@@ -65,18 +71,36 @@ def latest_checkpoint():
 def command(action):
     global process, output
     with lock:
-        if action in ('start', 'start_test'):
+        if action in ('start', 'start_test', 'pretrain_bc', 'evaluate_bc'):
             if is_running():
                 raise ValueError('Training is already running.')
-            resume = None  # 公式コードへ戻した後の形式で新規開始する。
+            resume = None
             output = ROOT / 'runs' / ('ppo_cleanrl_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
             output.mkdir()
-            arguments = [sys.executable, '-u', str(ROOT / 'ppo_continuous_action.py')]
-            if action == 'start_test':
-                # UI疎通確認だけは4ステップに限定し、通常の既定設定は変えない。
-                arguments.extend(['--num-steps', '4', '--total-timesteps', '4',
-                                  '--num-minibatches', '2', '--update-epochs', '1'])
+            config = json.loads((ROOT / 'ppo_config.json').read_text())
+            bc_path = ROOT / config['bc_checkpoint']
+            if action == 'evaluate_bc':
+                bc_path = ROOT / config.get('bc_evaluation_checkpoint', config['bc_checkpoint'])
+            if action == 'pretrain_bc':
+                arguments = [sys.executable, '-u', str(ROOT / 'train_bc.py'),
+                             '--data', str(ROOT / 'data/bc_demonstrations'),
+                             '--output', str(bc_path), '--log-dir', str(output / 'result')]
+            elif action == 'evaluate_bc':
+                if not bc_path.exists():
+                    raise ValueError('先に実演から事前学習してください。')
+                arguments = [sys.executable, '-u', str(ROOT / 'evaluate_bc.py'),
+                             '--checkpoint', str(bc_path), '--output', str(output / 'result')]
+            else:
+                if not bc_path.exists():
+                    raise ValueError('実演を保存し、事前学習してからPPOを開始してください。')
+                arguments = [sys.executable, '-u', str(ROOT / 'ppo_continuous_action.py'),
+                             '--bc-checkpoint', str(bc_path)]
+                if action == 'start_test':
+                    arguments.extend(['--num-steps', '4', '--total-timesteps', '4',
+                                      '--num-minibatches', '2', '--update-epochs', '1'])
+            resume = bc_path if action != 'pretrain_bc' else None
             environment = os.environ.copy()
+            environment['ROBOT_UI_URL'] = ui_url
             environment['ROBOT_PPO_OUTPUT'] = str(output / 'result')
             (output / 'resume.json').write_text(json.dumps({'checkpoint': str(resume) if resume else None}))
             with (output / 'training.log').open('wb') as log:

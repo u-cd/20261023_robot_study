@@ -24,6 +24,7 @@ from resnet_encoder import ResNetObservation  # 固定ResNet18による観測変
 
 @dataclass
 class Args:
+    bc_checkpoint: str | None = None  # 追加。実演で事前学習したActorと観測正規化を読み込む。
     exp_name: str = os.path.basename(__file__)[: -len(".py")]
     """the name of this experiment"""
     seed: int = 1
@@ -92,11 +93,13 @@ class Args:
     """the number of iterations (computed in runtime)"""
 
 
-def make_env(env_id, idx, capture_video, run_name, gamma):
+def make_env(env_id, idx, capture_video, run_name, gamma, bc_state=None):
     def thunk():
         # 変更。このプロジェクト専用の実機環境と固定ResNet18を常に使う。
         config_path = Path(__file__).with_name('ppo_config.json')
         config = json.loads(config_path.read_text())
+        if bc_state is not None and config['image_size'] != bc_state['image_size']:
+            raise ValueError('実演とPPOで画像サイズが異なります。')
         if capture_video:
             raise ValueError('実機環境の動画撮影は未対応です。')
         env = RobotEnv(config, config_path.parent)
@@ -109,6 +112,12 @@ def make_env(env_id, idx, capture_video, run_name, gamma):
         env = gym.wrappers.RecordEpisodeStatistics(env)
         env = gym.wrappers.ClipAction(env)
         env = gym.wrappers.NormalizeObservation(env)
+        # 追加。BCと同じ入力を維持するため、実演から求めた観測統計を固定して使う。
+        if bc_state is not None:
+            env.obs_rms.mean = bc_state['obs_mean'].copy()
+            env.obs_rms.var = bc_state['obs_var'].copy()
+            env.obs_rms.count = bc_state['obs_count']
+            env.update_running_mean = False
         # Gymnasium 1.xでは出力空間の指定が必要なため、公式コードへ引数を追加。
         env = gym.wrappers.TransformObservation(
             env, lambda obs: np.clip(obs, -10, 10), observation_space=env.observation_space)
@@ -196,14 +205,24 @@ if __name__ == "__main__":
     if args.num_envs != 1:
         raise ValueError('実機環境ではnum_envs=1を指定してください。')
 
+    # 追加。PPO本体の前に、実演で作った初期Actorを明示的に読み込む。
+    bc_state = None
+    if args.bc_checkpoint is not None:
+        bc_state = torch.load(args.bc_checkpoint, map_location="cpu", weights_only=False)
+        if bc_state.get("format") != "cleanrl-bc-resnet18-v1":
+            raise ValueError('対応していないBCモデルです。')
+        torch.save(bc_state, run_dir / "bc_initialization.pt")
+
     # env setup
     envs = gym.vector.SyncVectorEnv(
-        [make_env(args.env_id, i, args.capture_video, run_name, args.gamma) for i in range(args.num_envs)],
+        [make_env(args.env_id, i, args.capture_video, run_name, args.gamma, bc_state) for i in range(args.num_envs)],
         autoreset_mode=gym.vector.AutoresetMode.SAME_STEP,  # 追加。Gymnasium 1.xでも終了直後にリセットする。
     )
     assert isinstance(envs.single_action_space, gym.spaces.Box), "only continuous action space is supported"
 
     agent = Agent(envs).to(device)
+    if bc_state is not None:
+        agent.load_state_dict(bc_state['agent'])  # 追加。実演で事前学習したActorを初期値として使う。
     optimizer = optim.Adam(agent.parameters(), lr=args.learning_rate, eps=1e-5)
 
     # ALGO Logic: Storage setup

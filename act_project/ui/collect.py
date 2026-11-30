@@ -105,7 +105,7 @@ def export_hdf5(folder):
     qpos_deg = np.array([[j['angle'] for j in r['state']['joints']] for r in rows], dtype=np.float32)
     target_deg = np.array([[j['target'] for j in r['state']['joints']] for r in rows], dtype=np.float32)
     # Use the following observed commanded position as the imitation target.
-    # During firmware JOG, target==commanded, so endpoint targets alone lose the movement.
+    # Use the changing commanded angle, rather than only the final movement target.
     actions_deg = np.concatenate([qpos_deg[1:], qpos_deg[-1:]])
     qpos = np.deg2rad(qpos_deg)
     dt = np.diff([r['state_end_ns'] for r in rows]) / 1e9

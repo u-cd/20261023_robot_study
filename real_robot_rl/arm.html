@@ -23,10 +23,12 @@ button{background:#f3f6fa;cursor:pointer}button:disabled{opacity:.42;cursor:defa
 #message{min-height:28px;overflow-wrap:anywhere}.error{color:#a12626}@media(max-width:650px){body{padding:16px}h1{font-size:24px}}
 </style>
 <main>
+<div class="row" style="justify-content:flex-end;margin-bottom:16px"><button id="ui-shutdown">接続を閉じて終了</button></div>
+<!-- DETECTION_LEGEND -->
 <h1>ロボットアーム 手動操作</h1>
 <p class="muted">▲で角度を増やす、▼で減らす。矢印は長押しで連続操作。角度・速度は指令値です。</p>
 <section>
-<div class="row"><input id="port" aria-label="USBポート" value="/dev/ttyUSB0"><button id="connect" class="primary">接続</button><button id="disconnect" disabled>切断</button><button id="refresh" disabled>全関節の状態を更新</button><button id="stop" class="stop" disabled>全関節 停止・保持</button></div>
+<div class="row"><input id="port" aria-label="USBポート" value="/dev/ttyUSB0"><button id="connect" class="primary">接続</button><button id="disconnect" disabled>切断</button></div>
 <div id="message" role="status" aria-live="polite">接続後、操作したい関節の列で有効化してください。</div>
 <p class="muted" style="margin-bottom:0">接続時に基板がリセットされ、全関節の保持が解除されます。先にアームを支持してください。</p>
 </section>
@@ -67,7 +69,6 @@ for(let joint=1;joint<=5;joint++){
 }
 function render(){
   $('connect').disabled=connected||busy;$('disconnect').disabled=!connected||busy||held;
-  for(const id of ['refresh','stop'])$(id).disabled=!connected||busy;
   for(let joint=1;joint<=5;joint++){
     const item=joints.find(x=>x.joint===joint),active=connected&&item?.active,locked=busy||held;
     $('card-'+joint).classList.toggle('active',!!active);$('card-'+joint).classList.toggle('moving',held&&heldJoint===joint);
@@ -89,7 +90,13 @@ async function request(data){
   const result=await response.json();
   if(!response.ok){if(result.connected===false){connected=false;joints=[];}render();throw Error(result.error);}
   const newlyConnected=!connected&&result.connected;connected=result.connected;joints=result.joints;
-  if(newlyConnected)for(const item of joints)$('speed-'+item.joint).value=String(item.speed);
+  if(newlyConnected){
+    for(const item of joints)$('speed-'+item.joint).value=String(item.speed);
+    if(result.recovery_angles){
+      result.recovery_angles.forEach((angle,index)=>$('initial-'+(index+1)).value=angle);
+      result.message='切断前の指令角度を開始角度へ復元しました。各関節を有効化して実演を再開できます。';
+    }
+  }
   render();if(result.message)show(result.message);return result;
 }
 function enqueue(data,guard=null){
@@ -106,7 +113,7 @@ async function press(event,joint,direction){
   try{await enqueue({action:'step',joint,direction},token);}catch{return;}
   async function repeat(){
     if(!held||token!==epoch)return;
-    try{await enqueue({action:'jog',joint,direction},token);}catch{return;}
+    try{await enqueue({action:window.bcRecording?'step':'jog',joint,direction},token);}catch{return;}
     if(held&&token===epoch)timer=setTimeout(repeat,80);
   }
   if(held&&token===epoch)timer=setTimeout(repeat,300);
@@ -128,8 +135,6 @@ document.addEventListener('pointerup',()=>cancelHold());window.addEventListener(
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelHold();});
 $('connect').onclick=async()=>{busy=true;render();show('接続中。基板の起動を待っています…');try{await enqueue({action:'connect',port:$('port').value});}catch{}finally{busy=false;render();}};
 $('disconnect').onclick=()=>{cancelHold();enqueue({action:'disconnect'});};
-$('refresh').onclick=()=>enqueue({action:'status'});
-$('stop').onclick=()=>{cancelHold(false);enqueue({action:'stop'});};
 
 render();
 </script>

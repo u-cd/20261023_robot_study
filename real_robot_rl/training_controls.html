@@ -1,10 +1,10 @@
 <section style="margin:20px;padding:16px;border:1px solid #aaa">
 <h2>実機PPO（CleanRL＋ResNet18）</h2>
 <p>CleanRLの既定設定で学習します。開始するとアームが動き、試行ごとに初期姿勢へ戻ります。</p>
+<button id="bc-evaluate">20実演モデルを試す（学習なし・最大400ステップ）</button>
 <button id="ppo-test">開始・停止の確認（4ステップ）</button>
 <button id="ppo-start">強化学習を開始</button>
 <button id="ppo-stop">学習を停止・保持</button>
-<button id="ui-shutdown">接続を閉じて終了</button>
 <span id="ppo-state"></span><p id="ppo-progress"></p><p id="ppo-resume"></p>
 <pre id="ppo-log" style="max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
 </section>
@@ -15,12 +15,13 @@
  async function poll(){
   if(closing)return;
   try{const r=await fetch('/training/status');if(!r.ok)throw Error(await r.text());const s=await r.json();
+   document.getElementById("bc-evaluate").disabled=s.running;
    start.disabled=s.running;document.getElementById("ppo-test").disabled=s.running;stop.disabled=!s.running;
    state.textContent=s.running?'学習中':s.exit_code===null?'待機中':s.exit_code===0?'終了':'停止・ログを確認してください';
    document.getElementById('ppo-resume').textContent=s.resume?'引き継ぎ元 '+s.resume:'新規CleanRLモデル';
    const p=s.progress;
    document.getElementById('ppo-progress').textContent=p
-    ? 'ステップ '+p.steps+' / '+p.total+' ｜ 状態 '+p.phase+' ｜ 終了試行 '+p.episodes+' ｜ 成功 '+p.successes
+    ? (p.phase==='behavior_cloning'?'事前学習 epoch ':'ステップ ')+p.steps+' / '+(p.total??'上限なし')+' ｜ 状態 '+p.phase+' ｜ 終了試行 '+p.episodes+' ｜ 成功 '+p.successes
     : 'ステップ情報待ち（変更前から実行中の学習は、次の開始から表示します）';
    log.textContent=s.log;
   }catch(e){state.textContent=e.message}
@@ -31,6 +32,7 @@
   catch(e){state.textContent=e.message}
   await poll();
  }
+ document.getElementById('bc-evaluate').onclick=()=>send('evaluate_bc');
  document.getElementById('ppo-test').onclick=()=>send('start_test');
  start.onclick=()=>send('start');stop.onclick=()=>send('stop');
  document.getElementById('ui-shutdown').onclick=async()=>{
