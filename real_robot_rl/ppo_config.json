@@ -1,0 +1,60 @@
+{
+  "arm_url": "http://127.0.0.1:8765",
+  "camera_url": "http://127.0.0.1:8766/live.jpg",
+  "detector_weights": "runs/sponge_yolo26n_320_20261125_232157/weights/best.pt",
+  "initial_angles": [
+    48,
+    107,
+    38,
+    80,
+    90
+  ],
+  "joint_limits": [
+    [
+      25,
+      75
+    ],
+    [
+      70,
+      165
+    ],
+    [
+      25,
+      108
+    ],
+    [
+      80,
+      80
+    ],
+    [
+      90,
+      140
+    ]
+  ],
+  "shoulder_elbow_boundary": [
+    [
+      120,
+      23
+    ],
+    [
+      138,
+      46
+    ],
+    [
+      147,
+      62
+    ],
+    [
+      158,
+      80
+    ],
+    [
+      173,
+      120
+    ]
+  ],
+  "elbow_margin_deg": 5,
+  "episode_steps": 100,
+  "settle_seconds": 2,
+  "image_size": 224
+}

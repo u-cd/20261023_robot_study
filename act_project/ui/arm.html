@@ -27,13 +27,15 @@ button{background:#f3f6fa;cursor:pointer}button:disabled{opacity:.42;cursor:defa
 <p class="muted">▲で角度を増やす、▼で減らす。矢印は長押しで連続操作。角度・速度は指令値です。</p>
 <section>
 <div class="row"><input id="port" aria-label="USBポート" value="/dev/ttyUSB0"><button id="connect" class="primary">接続</button><button id="disconnect" disabled>切断</button><button id="refresh" disabled>全関節の状態を更新</button><button id="stop" class="stop" disabled>全関節 停止・保持</button></div>
+<div id="message" role="status" aria-live="polite">接続後、操作したい関節の列で有効化してください。</div>
 <p class="muted" style="margin-bottom:0">接続時に基板がリセットされ、全関節の保持が解除されます。先にアームを支持してください。</p>
 </section>
+<!-- WORKSPACE_START -->
 <div class="grid-wrap"><div class="joints" id="joints"></div></div>
+<!-- WORKSPACE_END -->
 <p class="muted">長押しは0.3秒後に開始。矢印を離す・領域から出る・画面のフォーカスが外れると移動指令を停止します。同時に動かすのは1関節です。</p>
 
 <section>
-<div id="message" role="status" aria-live="polite">接続後、操作したい関節の列で有効化してください。</div>
 <p class="note muted">最初の有効化は開始角度へ急に動く場合があります。保持解除で肩・肘が落下する場合があります。確認済みの角度を使い、必要な支持を行ってください。</p>
 <p class="muted" style="margin-bottom:0">肩・肘の無理な姿勢、過熱、ケーブルの絡みを避けてください。複数サーボの保持には適合する電源が必要です。通信途絶時は250msで連続移動指令が止まりますが、電源遮断や機械的な即時停止ではありません。</p>
 </section>

@@ -1,0 +1,48 @@
+<section style="margin:20px;padding:16px;border:1px solid #aaa">
+<h2>実機PPO（CleanRL＋ResNet18）</h2>
+<p>CleanRLの既定設定で学習します。開始するとアームが動き、試行ごとに初期姿勢へ戻ります。</p>
+<button id="ppo-test">開始・停止の確認（4ステップ）</button>
+<button id="ppo-start">強化学習を開始</button>
+<button id="ppo-stop">学習を停止・保持</button>
+<button id="ui-shutdown">接続を閉じて終了</button>
+<span id="ppo-state"></span><p id="ppo-progress"></p><p id="ppo-resume"></p>
+<pre id="ppo-log" style="max-height:220px;overflow:auto;white-space:pre-wrap"></pre>
+</section>
+<script>
+(()=> {
+ let closing=false;
+ const start=document.getElementById('ppo-start'),stop=document.getElementById('ppo-stop'),state=document.getElementById('ppo-state'),log=document.getElementById('ppo-log');
+ async function poll(){
+  if(closing)return;
+  try{const r=await fetch('/training/status');if(!r.ok)throw Error(await r.text());const s=await r.json();
+   start.disabled=s.running;document.getElementById("ppo-test").disabled=s.running;stop.disabled=!s.running;
+   state.textContent=s.running?'学習中':s.exit_code===null?'待機中':s.exit_code===0?'終了':'停止・ログを確認してください';
+   document.getElementById('ppo-resume').textContent=s.resume?'引き継ぎ元 '+s.resume:'新規CleanRLモデル';
+   const p=s.progress;
+   document.getElementById('ppo-progress').textContent=p
+    ? 'ステップ '+p.steps+' / '+p.total+' ｜ 状態 '+p.phase+' ｜ 終了試行 '+p.episodes+' ｜ 成功 '+p.successes
+    : 'ステップ情報待ち（変更前から実行中の学習は、次の開始から表示します）';
+   log.textContent=s.log;
+  }catch(e){state.textContent=e.message}
+ }
+ async function send(action){
+  start.disabled=true;
+  try{const r=await fetch('/training',{method:'POST',headers:{'Content-Type':'application/json','X-Arm-Token':'__TOKEN__'},body:JSON.stringify({action})});if(!r.ok)throw Error(await r.text());}
+  catch(e){state.textContent=e.message}
+  await poll();
+ }
+ document.getElementById('ppo-test').onclick=()=>send('start_test');
+ start.onclick=()=>send('start');stop.onclick=()=>send('stop');
+ document.getElementById('ui-shutdown').onclick=async()=>{
+  closing=true;start.disabled=true;stop.disabled=true;
+  state.textContent='学習を停止し、接続を閉じています…';
+  try{
+   const r=await fetch('/shutdown',{method:'POST',headers:{'Content-Type':'application/json','X-Arm-Token':'__TOKEN__'},body:'{}'});
+   if(!r.ok)throw Error(await r.text());
+   document.querySelectorAll('img').forEach(image=>image.remove());
+   document.body.textContent='カメラ・アームの接続とUIサーバーを終了しました。';
+  }catch(e){closing=false;state.textContent='終了できませんでした '+e.message;await poll()}
+ };
+ poll();setInterval(poll,2000);
+})();
+</script>

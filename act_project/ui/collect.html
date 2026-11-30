@@ -1,3 +1,11 @@
+<style>
+.collect-workspace{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:18px;align-items:start}
+.collect-controls .joints{min-width:0;grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
+.collect-controls .joint{padding:10px}
+.collect-preview{position:sticky;top:12px;min-width:0}
+.collect-preview section{margin:3px 0 0;padding:12px}
+@media(max-width:760px){.collect-workspace{grid-template-columns:1fr}.collect-preview{grid-row:1;position:static}}
+</style>
 <section>
 <h2>実演の記録</h2>
 <p>開始姿勢：台座70°・肩113°・肘43°・手首80°・グリッパー90°。この画面の関節操作を使ってください。</p>

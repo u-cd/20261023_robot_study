@@ -35,8 +35,10 @@ class ArmProxy:
         with self.lock:
             request = Request(self.url + '/api', json.dumps(data).encode(),
                               {'Content-Type': 'application/json', 'X-Arm-Token': self.token})
+            # 接続は基板の起動待ちと、その後の初期応答の確認を含む。
+            timeout = 16 if data.get('action') == 'connect' else 4
             try:
-                with urlopen(request, timeout=4) as response:
+                with urlopen(request, timeout=timeout) as response:
                     return json.load(response)
             except HTTPError as error:
                 raise ValueError(json.load(error).get('error', str(error))) from error
@@ -288,7 +290,8 @@ def main():
     page = (Path(__file__).with_name('arm.html')).read_text().replace('__TOKEN__', token)
     page = page.replace('const defaultAngles=[90,0,0,80,90];', 'const defaultAngles='+json.dumps(config['initial_angles_deg'])+';')
     extra = (Path(__file__).with_name('collect.html')).read_text().replace('__TOKEN__', token).replace('__HZ__', str(args.hz))
-    page = page.replace('<div class="grid-wrap">', extra+'\n<div class="grid-wrap">')
+    page = page.replace('<!-- WORKSPACE_START -->', '<div class="collect-workspace"><div class="collect-controls">')
+    page = page.replace('<!-- WORKSPACE_END -->', '</div><aside class="collect-preview">'+extra+'</aside></div>')
     page += "<script>request({action:'status'}).catch(e=>show(e.message,true));</script>"
 
     class Handler(BaseHTTPRequestHandler):
